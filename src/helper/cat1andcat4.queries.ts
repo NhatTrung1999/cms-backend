@@ -1,16 +1,16 @@
 import { getFactory } from './factory.helper';
 
-/** `AND CGZL.ZSBH ...` clause that leaves out the internal suppliers of a factory ('' for the others). */
+/** `AND CGZL.ZSBH ...` clause that leaves out the excluded suppliers of a factory ('' for the others). */
 export const getSupplierExclusion = (factory: string): string => {
   switch (factory.trim().toLowerCase()) {
     case 'lym':
-      return `AND CGZL.ZSBH not in ('MT520', 'VT35')`;
+      return `AND CGZL.ZSBH not in ('MT520', 'VT35', 'VK4334')`;
     case 'lhg':
-      return `AND CGZL.ZSBH <> 'VL889'`;
+      return `AND CGZL.ZSBH not in ('VL889', 'VK4334')`;
     case 'lyv':
-      return `AND CGZL.ZSBH <> 'VL888'`;
+      return `AND CGZL.ZSBH not in ('VL888', 'VK4334')`;
     case 'lvl':
-      return `AND CGZL.ZSBH <> 'VT205'`;
+      return `AND CGZL.ZSBH not in ('VT205', 'VK4334')`;
     default:
       return '';
   }
