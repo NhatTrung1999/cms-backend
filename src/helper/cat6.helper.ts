@@ -105,62 +105,53 @@ export const getCat6AccommodationNights = (accommodationValue: unknown) => {
   }, 0);
 };
 
-export const expandCat6RowsByAssistedIds = (
+/**
+ * Staff ID and document number of one row of buildCat6TripQuery. The query already returns one row per
+ * traveler (TravelerID), so a row must not be split again: that repeated every row of a group trip.
+ * Travelers of a group trip get the suffix -A, -B, -C... in the order of AssisstedIDs.
+ */
+export const toCat6TravelerRow = (
   row: Record<string, any>,
-): Record<string, any>[] => {
+): Record<string, any> => {
+  const documentNumber = String(row.DOC_NBR ?? '');
+  const travelerId = String(row.TravelerID ?? '').trim();
   const assistedIds = getCat6AssistedIds(row.AssisstedIDs);
 
-  if (assistedIds.length === 0) {
-    return [
-      {
-        ...row,
-        DOC_NBR: row.DOC_NBR ?? '',
-        EffectiveStaffID: row.UserCreate ?? '',
-      },
-    ];
-  }
-
-  if (assistedIds.length === 1) {
-    return [
-      {
-        ...row,
-        DOC_NBR: row.DOC_NBR ?? '',
-        EffectiveStaffID: assistedIds[0],
-      },
-    ];
-  }
-
-  return assistedIds.map((assistedId, index) => ({
+  return {
     ...row,
-    DOC_NBR: appendCat6DocumentSuffix(String(row.DOC_NBR ?? ''), index),
-    EffectiveStaffID: assistedId,
-  }));
+    DOC_NBR:
+      assistedIds.length > 1
+        ? appendCat6DocumentSuffix(
+            documentNumber,
+            assistedIds.indexOf(travelerId),
+          )
+        : documentNumber,
+    EffectiveStaffID: travelerId,
+  };
 };
 
 /** Turns the raw business-trip rows of the UOF query into the rows of the Cat6 Excel files. */
 export const toCat6ExportRows = (rawRows: Record<string, any>[]) =>
-  rawRows.flatMap((row) =>
-    expandCat6RowsByAssistedIds(row).map((expandedRow) => ({
-      Application_Day: expandedRow.CreatedAt
-        ? dayjs(expandedRow.CreatedAt).format('YYYY-MM-DD')
-        : '',
-      Document_Number: expandedRow.DOC_NBR ?? '',
-      Staff_ID: expandedRow.EffectiveStaffID ?? '',
-      Dept: expandedRow.Dept ?? expandedRow.Department ?? '',
-      Round_trip_One_way: formatCat6TripType(expandedRow.TypeTravel) ?? '',
-      Start_Time: expandedRow.DateStart
-        ? dayjs(expandedRow.DateStart).format('YYYY-MM-DD')
-        : '',
-      End_Time: expandedRow.DateEnd
-        ? dayjs(expandedRow.DateEnd).format('YYYY-MM-DD')
-        : '',
-      Business_Trip_Type: formatCat6BusinessTripType(expandedRow.Factory) ?? '',
-      Routes: expandedRow.Routes,
-      Number_of_nights_stayed: getCat6AccommodationNights(
-        expandedRow.Accommodation,
-      ),
-    })),
-  );
+  rawRows.map(toCat6TravelerRow).map((expandedRow) => ({
+    Application_Day: expandedRow.CreatedAt
+      ? dayjs(expandedRow.CreatedAt).format('YYYY-MM-DD')
+      : '',
+    Document_Number: expandedRow.DOC_NBR ?? '',
+    Staff_ID: expandedRow.EffectiveStaffID ?? '',
+    Dept: expandedRow.Dept ?? expandedRow.Department ?? '',
+    Round_trip_One_way: formatCat6TripType(expandedRow.TypeTravel) ?? '',
+    Start_Time: expandedRow.DateStart
+      ? dayjs(expandedRow.DateStart).format('YYYY-MM-DD')
+      : '',
+    End_Time: expandedRow.DateEnd
+      ? dayjs(expandedRow.DateEnd).format('YYYY-MM-DD')
+      : '',
+    Business_Trip_Type: formatCat6BusinessTripType(expandedRow.Factory) ?? '',
+    Routes: expandedRow.Routes,
+    Number_of_nights_stayed: getCat6AccommodationNights(
+      expandedRow.Accommodation,
+    ),
+  }));
 
 export const getCat6CMSDocKey = (businessTripType: string): string => {
   switch (businessTripType.trim().toLowerCase()) {

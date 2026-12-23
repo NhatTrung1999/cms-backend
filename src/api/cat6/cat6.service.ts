@@ -5,7 +5,6 @@ import { getFactory } from 'src/helper/factory.helper';
 import {
   buildCat6LegsFromPlaces,
   compareCat6Values,
-  expandCat6RowsByAssistedIds,
   extractCat6PlacesAndTransports,
   formatCat6BusinessTripType,
   formatCat6TripType,
@@ -14,6 +13,7 @@ import {
   hasCat6CompanyShuttleCar,
   hasCat6DormAccommodation,
   mapCat6CMSTransType,
+  toCat6TravelerRow,
 } from 'src/helper/cat6.helper';
 import { buildCat6Filter, buildCat6TripQuery } from 'src/helper/cat6.queries';
 import { getOwn } from 'src/helper/object.helper';
@@ -324,8 +324,9 @@ export class Cat6Service {
         )
       : rawRows;
 
-    const transformed = filteredRows.flatMap((row) =>
-      expandCat6RowsByAssistedIds(row).flatMap((expandedRow) => {
+    const transformed = filteredRows
+      .map(toCat6TravelerRow)
+      .flatMap((expandedRow) => {
         const documentNumberBase = expandedRow.DOC_NBR ?? '';
         const tripFields = {
           Application_Day: expandedRow.CreatedAt
@@ -381,8 +382,7 @@ export class Cat6Service {
           Leg_Index: index + 1,
           TotalRow: 0,
         }));
-      }),
-    );
+      });
 
     const withNightsStayed = checkedDormShuttle
       ? transformed

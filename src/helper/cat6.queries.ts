@@ -25,6 +25,7 @@ export const buildCat6Filter = (
 
 /**
  * SQL of the Cat6 business trips (UOF database): one row per traveler with the merged itinerary.
+ * Dept: the HRIS form of LHG / JZS / LVL first, then the BPM / HRIS lookups of #DeptLookup.
  * `where` is appended (twice) to the filters; `orderBy` is the first ORDER BY term (column + direction).
  */
 export const buildCat6TripQuery = (
@@ -38,6 +39,10 @@ export const buildCat6TripQuery = (
                  OR chb.DOC_NBR LIKE 'LYM-HR-BT%'
                  OR chb.DOC_NBR LIKE 'JZS-SUGG%'
                  OR chb.DOC_NBR LIKE 'JAZ_BizTrip%')`;
+  // SQL Server rejects a column that is listed twice in ORDER BY
+  const tieBreakers = /^(tr\.)?DOC_NBR\b/i.test(orderBy)
+    ? 'tr.TravelerOrder'
+    : 'tr.DOC_NBR ,tr.TravelerOrder';
   return `
 IF OBJECT_ID('tempdb..#Travelers')    IS NOT NULL DROP TABLE #Travelers;
 IF OBJECT_ID('tempdb..#RouteNodes')   IS NOT NULL DROP TABLE #RouteNodes;
@@ -47,6 +52,7 @@ IF OBJECT_ID('tempdb..#Legs')         IS NOT NULL DROP TABLE #Legs;
 IF OBJECT_ID('tempdb..#Itinerary')    IS NOT NULL DROP TABLE #Itinerary;
 IF OBJECT_ID('tempdb..#DeptDistinct') IS NOT NULL DROP TABLE #DeptDistinct;
 IF OBJECT_ID('tempdb..#DeptLookup')   IS NOT NULL DROP TABLE #DeptLookup;
+IF OBJECT_ID('tempdb..#HrDept')       IS NOT NULL DROP TABLE #HrDept;
 
 SELECT  *
 INTO    #Travelers
@@ -349,6 +355,47 @@ LEFT JOIN [JZS_HRIS].[HRIS].[dbo].[View_Data_Person] dp
 CREATE CLUSTERED INDEX IX_DeptLookup_Key
     ON #DeptLookup (Factory_User, Departure, TravelerID);
 
+-- Department of the traveler as recorded on the form in the HRIS of LHG / JZS / LVL
+CREATE TABLE #HrDept (
+    DOC_NBR  NVARCHAR(50)  COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL
+   ,StaffID  NVARCHAR(50)  COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL
+   ,Dept     NVARCHAR(500) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL
+);
+
+DECLARE @DocFrom NVARCHAR(50) ,@DocTo NVARCHAR(50);
+
+-- LHG-SUGG
+SELECT @DocFrom = MIN(DOC_NBR) ,@DocTo = MAX(DOC_NBR) FROM #Travelers WHERE DOC_NBR LIKE 'LHG-SUGG%';
+IF @DocFrom IS NOT NULL
+    INSERT INTO #HrDept (DOC_NBR ,StaffID ,Dept)
+    SELECT LTRIM(RTRIM(s.Bpm_No)) ,LTRIM(RTRIM(s.Employ_ID)) ,LTRIM(RTRIM(s.Employ_Department))
+    FROM   [LHG_HRIS].[HRIS].[dbo].[UOF_Suggestion] s
+    WHERE  s.Bpm_No BETWEEN @DocFrom AND @DocTo
+           AND NULLIF(LTRIM(RTRIM(s.Employ_ID)) ,'') IS NOT NULL
+           AND NULLIF(LTRIM(RTRIM(s.Employ_Department)) ,'') IS NOT NULL;
+
+-- JZS-SUGG
+SELECT @DocFrom = MIN(DOC_NBR) ,@DocTo = MAX(DOC_NBR) FROM #Travelers WHERE DOC_NBR LIKE 'JZS-SUGG%';
+IF @DocFrom IS NOT NULL
+    INSERT INTO #HrDept (DOC_NBR ,StaffID ,Dept)
+    SELECT LTRIM(RTRIM(s.Bpm_No)) ,LTRIM(RTRIM(s.Employ_ID)) ,LTRIM(RTRIM(s.Employ_Department))
+    FROM   [JZS_HRIS].[HRIS].[dbo].[UOF_Suggestion] s
+    WHERE  s.Bpm_No BETWEEN @DocFrom AND @DocTo
+           AND NULLIF(LTRIM(RTRIM(s.Employ_ID)) ,'') IS NOT NULL
+           AND NULLIF(LTRIM(RTRIM(s.Employ_Department)) ,'') IS NOT NULL;
+
+-- LVL-HR-BTF / LVL-ODBT
+SELECT @DocFrom = MIN(DOC_NBR) ,@DocTo = MAX(DOC_NBR) FROM #Travelers WHERE DOC_NBR LIKE 'LVL-%';
+IF @DocFrom IS NOT NULL
+    INSERT INTO #HrDept (DOC_NBR ,StaffID ,Dept)
+    SELECT LTRIM(RTRIM(b.FormID)) ,LTRIM(RTRIM(b.StaffID)) ,LTRIM(RTRIM(b.StaffDepartment))
+    FROM   [LVL_HRIS].[HRIS_TX2].[dbo].[Data_Business_Travels] b
+    WHERE  b.FormID BETWEEN @DocFrom AND @DocTo
+           AND NULLIF(LTRIM(RTRIM(b.StaffID)) ,'') IS NOT NULL
+           AND NULLIF(LTRIM(RTRIM(b.StaffDepartment)) ,'') IS NOT NULL;
+
+CREATE CLUSTERED INDEX IX_HrDept ON #HrDept (DOC_NBR ,StaffID);
+
 SELECT  tr.TripID
        ,tr.DOC_NBR
        ,tr.Factory
@@ -371,7 +418,7 @@ SELECT  tr.TripID
        ,tr.AssisstedIDs
        ,tr.TravelerID
        ,tr.TravelerOrder
-       ,dl.Dept
+       ,COALESCE(hd.Dept ,dl.Dept COLLATE SQL_Latin1_General_CP1_CI_AS) AS Dept
        ,COUNT(*) OVER()          AS TotalRow
 FROM    #Travelers tr
         LEFT JOIN #Itinerary it
@@ -382,7 +429,18 @@ FROM    #Travelers tr
                ON  ISNULL(dl.Factory_User ,'') = ISNULL(tr.Factory_User ,'')
                AND ISNULL(dl.Departure ,'')    = ISNULL(tr.Departure ,'')
                AND dl.TravelerID                = tr.TravelerID
-ORDER BY ${orderBy} ,tr.DOC_NBR ,tr.TravelerOrder;
+        OUTER APPLY (
+     SELECT TOP 1 h.Dept
+     FROM   #HrDept h
+     WHERE  h.DOC_NBR = tr.DOC_NBR COLLATE SQL_Latin1_General_CP1_CI_AS
+            AND (
+                    h.StaffID = tr.TravelerID COLLATE SQL_Latin1_General_CP1_CI_AS
+                    OR tr.TravelerID COLLATE SQL_Latin1_General_CP1_CI_AS LIKE N'%'+h.StaffID
+                )
+     ORDER BY
+            CASE WHEN h.StaffID = tr.TravelerID COLLATE SQL_Latin1_General_CP1_CI_AS THEN 0 ELSE 1 END
+ )                               AS hd
+ORDER BY ${orderBy} ,${tieBreakers};
 
-DROP TABLE #Travelers, #RouteNodes, #AccomSeq, #StopSeq, #Legs, #Itinerary, #DeptDistinct, #DeptLookup;`;
+DROP TABLE #Travelers, #RouteNodes, #AccomSeq, #StopSeq, #Legs, #Itinerary, #DeptDistinct, #DeptLookup, #HrDept;`;
 };

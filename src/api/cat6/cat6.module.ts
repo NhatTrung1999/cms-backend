@@ -7,5 +7,6 @@ import { DatabaseModule } from 'src/database/database.module';
   imports: [DatabaseModule],
   controllers: [Cat6Controller],
   providers: [Cat6Service],
+  exports: [Cat6Service],
 })
 export class Cat6Module {}

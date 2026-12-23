@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { EventsGateway } from '../events/events.gateway';
+import { Cat6Service } from '../cat6/cat6.service';
 import { v4 as uuidv4 } from 'uuid';
 import { Sequelize } from 'sequelize-typescript';
 import { QueryTypes } from 'sequelize';
@@ -17,8 +18,6 @@ import {
   buildQueryAutoSentCmsLYV,
 } from 'src/helper/cat7.cms-queries';
 import { BuildQueryFn } from 'src/types/cat7';
-import { buildCat6PreviewQuery } from './previewpayload.queries';
-import { buildCat6Filter } from 'src/helper/cat6.queries';
 import { getDayAfter } from 'src/helper/date.helper';
 import { getOwn } from 'src/helper/object.helper';
 import {
@@ -32,11 +31,6 @@ import { mapToCMSFormatCat7 } from './previewpayload.mappers';
 import { mapToCMSFormatCat1And4 } from 'src/helper/cat1andcat4.cms';
 import { getCat5CMSRows } from 'src/helper/cat5.cms';
 import { getCat9AndCat12CMSRows } from 'src/helper/cat9andcat12.cms';
-import {
-  mapCat6RowToAccommodationPreviewPayload,
-  mapCat6RowToPreviewPayload,
-  toCat6ActiveRows,
-} from './previewpayload.cat6';
 import {
   PREVIEW_CAT1_AND_CAT4_COLUMNS,
   PREVIEW_CAT5_COLUMNS,
@@ -77,7 +71,7 @@ export class PreviewpayloadService {
     @Inject('LYM_HRIS') private readonly LYM_HRIS: Sequelize,
     @Inject('JAZ_HRIS') private readonly JAZ_HRIS: Sequelize,
     @Inject('JZS_HRIS') private readonly JZS_HRIS: Sequelize,
-    @Inject('UOF') private readonly UOF: Sequelize,
+    private readonly cat6Service: Cat6Service,
   ) {
     this.rootFolder = getExcelRootFolder(this.configService);
   }
@@ -245,6 +239,7 @@ export class PreviewpayloadService {
     );
   }
 
+  /** The preview is the payload that Send to CMS uses, so both always hold the same rows. */
   async exportExcelCat6(
     sheet: ExcelJS.Worksheet,
     dateFrom: string,
@@ -252,49 +247,26 @@ export class PreviewpayloadService {
     factory: string,
     dockeyCMS: string,
   ) {
-    const { where, replacements: finalReplacements } = buildCat6Filter(
-      dateFrom,
-      dateTo,
-      factory && factory.trim().toUpperCase() !== 'ALL' ? factory : null,
-    );
-
-    const query = buildCat6PreviewQuery(where);
-
-    const rawRows = await this.UOF.query(query, {
-      type: QueryTypes.SELECT,
-      replacements: finalReplacements,
-    });
-
-    const transformedRows = toCat6ActiveRows(rawRows);
-
     if (dockeyCMS === '3.5.5') {
-      const accommodationPayloadRows = transformedRows
-        .filter((row) => Number(row.Number_of_nights_stayed ?? 0) > 0)
-        .map((row) =>
-          mapCat6RowToAccommodationPreviewPayload(
-            row,
-            factory,
-            dateFrom,
-            dateTo,
-          ),
-        );
-
       this.writePreviewSheet(
         sheet,
         PREVIEW_CAT6_ACCOMMODATION_COLUMNS,
-        accommodationPayloadRows,
+        await this.cat6Service.autoSentCMSAccommodation(
+          dateFrom,
+          dateTo,
+          factory,
+        ),
       );
       return;
     }
 
-    const payloadRows = transformedRows
-      .filter((row) => Number(row.Number_of_nights_stayed ?? 0) > 0)
-      .flatMap((row) =>
-        mapCat6RowToPreviewPayload(row, factory, dateFrom, dateTo),
-      );
-
-    this.writePreviewSheet(sheet, PREVIEW_CAT6_COLUMNS, payloadRows);
+    this.writePreviewSheet(
+      sheet,
+      PREVIEW_CAT6_COLUMNS,
+      await this.cat6Service.autoSentCMS(dateFrom, dateTo, factory),
+    );
   }
+
   // Preview Excel
   async previewExcel(
     module: string,
