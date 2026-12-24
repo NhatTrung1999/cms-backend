@@ -112,6 +112,23 @@ export const buildQuery = (
   return { query, countQuery, exportQuery };
 };
 
+/** Every Cat7 row of one factory, for the Excel export. */
+export const getCat7ExportRows = (
+  db: Sequelize,
+  dateFrom: string,
+  dateTo: string,
+  factory: string,
+): Promise<object[]> => {
+  const { dateToExclusive, hasDate } = buildReplacements(dateFrom, dateTo);
+  const { exportQuery } = buildQuery(factory, dateFrom, dateToExclusive);
+  const replacements = hasDate ? [dateFrom, dateToExclusive] : [];
+
+  return db.query(exportQuery, {
+    replacements,
+    type: QueryTypes.SELECT,
+  });
+};
+
 export const getADataExcelFactoryCat7 = async (
   sheet: ExcelJS.Worksheet,
   db: Sequelize,
@@ -119,13 +136,6 @@ export const getADataExcelFactoryCat7 = async (
   dateTo: string,
   factory: string,
 ) => {
-  const { dateToExclusive, hasDate } = buildReplacements(dateFrom, dateTo);
-  const { exportQuery } = buildQuery(factory, dateFrom, dateToExclusive);
-  const replacements = hasDate ? [dateFrom, dateToExclusive] : [];
-
-  const data = await db.query(exportQuery, {
-    replacements,
-    type: QueryTypes.SELECT,
-  });
+  const data = await getCat7ExportRows(db, dateFrom, dateTo, factory);
   fillSheet(sheet, CAT7_EXPORT_COLUMNS, data);
 };

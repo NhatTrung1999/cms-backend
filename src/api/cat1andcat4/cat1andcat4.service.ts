@@ -22,7 +22,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { FACTORY_LIST, FactoryCode } from 'src/helper/factory.helper';
 import { getDayAfter } from 'src/helper/date.helper';
 import { getOwn } from 'src/helper/object.helper';
-import { memoizeByKey } from 'src/helper/lookup.helper';
+import { applyStyleAutoFillToRows } from 'src/helper/cat1andcat4.style';
 import { PassThrough } from 'stream';
 import {
   buildImportMessage,
@@ -138,24 +138,6 @@ export class Cat1andcat4Service {
     });
   }
 
-  private async getStyleAutoFillByPrefix(prefix: string) {
-    if (!prefix) {
-      return null;
-    }
-
-    const [record]: Array<{ Style: string }> = await this.EIP.query(
-      `SELECT TOP 1 Style
-       FROM CMW_StyleAutoFill
-       WHERE PrefixOfMatCode = ?`,
-      {
-        replacements: [prefix],
-        type: QueryTypes.SELECT,
-      },
-    );
-
-    return record?.Style ?? null;
-  }
-
   private async upsertStyleAutoFill(
     item: { Prefix_of_Mat_Code: string; Style: string },
     userid: string,
@@ -226,7 +208,6 @@ export class Cat1andcat4Service {
     dateFrom: string,
     dateTo: string,
     factory: string,
-    usage: boolean,
     unitWeight: boolean,
     weight: boolean,
     departure: boolean,
@@ -243,7 +224,6 @@ export class Cat1andcat4Service {
       return await this.getAllFactoryDataTest(
         dateFrom,
         dateTo,
-        usage,
         unitWeight,
         weight,
         departure,
@@ -259,7 +239,6 @@ export class Cat1andcat4Service {
       dateFrom,
       dateTo,
       factory,
-      usage,
       unitWeight,
       weight,
       departure,
@@ -418,6 +397,7 @@ export class Cat1andcat4Service {
     }
   }
 
+  /** One port per supplier, transport method and factory: a new port replaces the old one. */
   private async upsertPortCode(
     item: PortCodeRow,
     userid: string,
@@ -427,12 +407,11 @@ export class Cat1andcat4Service {
     const records: { total: number }[] = await this.EIP.query(
       `SELECT COUNT(*) total
         FROM CMW_PortCode_Cat1_4
-        WHERE SupplierID = ? AND TransportMethod = ? AND PortCode = ? AND FactoryCode = ?`,
+        WHERE SupplierID = ? AND TransportMethod = ? AND FactoryCode = ?`,
       {
         replacements: [
           item.Supplier_ID,
           item.Transport_Method,
-          item.Port_Code,
           item.Factory_Code,
         ],
         type: QueryTypes.SELECT,
@@ -444,19 +423,18 @@ export class Cat1andcat4Service {
         `UPDATE CMW_PortCode_Cat1_4
         SET
               PortCode = ?,
-              FactoryCode = ?,
               UpdatedBy = ?,
               UpdatedFactory = ?,
               UpdatedDate = GETDATE()
-        WHERE SupplierID = ? AND TransportMethod = ?`,
+        WHERE SupplierID = ? AND TransportMethod = ? AND FactoryCode = ?`,
         {
           replacements: [
             item.Port_Code,
-            item.Factory_Code,
             userid,
             factory,
             item.Supplier_ID,
             item.Transport_Method,
+            item.Factory_Code,
           ],
           type: QueryTypes.UPDATE,
         },
@@ -651,7 +629,6 @@ export class Cat1andcat4Service {
     dateFrom: string,
     dateTo: string,
     factory: string,
-    usage: boolean,
     unitWeight: boolean,
     weight: boolean,
     departure: boolean,
@@ -666,7 +643,6 @@ export class Cat1andcat4Service {
       sortField,
       sortOrder,
       factory,
-      usage,
       unitWeight,
       weight,
       departure,
@@ -687,23 +663,7 @@ export class Cat1andcat4Service {
 
     data = await this.applyTaxFreeZoneOverrides(data, factory);
 
-    const styleOfPrefix = memoizeByKey((prefix) =>
-      this.getStyleAutoFillByPrefix(prefix),
-    );
-    data = await Promise.all(
-      data.map(async (item: any) => {
-        const prefix = String(item?.MatID ?? '')
-          .trim()
-          .charAt(0);
-        const styleAutoFill = await styleOfPrefix(prefix);
-        return {
-          ...item,
-          Style:
-            (item.Style === '' ? styleAutoFill : item?.Style) ||
-            (item?.Style ?? styleAutoFill ?? 'N/A'),
-        };
-      }),
-    );
+    data = await applyStyleAutoFillToRows(data, this.EIP);
 
     const total = data.length > 0 ? data[0].TotalRowsCount : 0;
     const hasMore = offset + data.length < total;
@@ -714,7 +674,6 @@ export class Cat1andcat4Service {
   private async getAllFactoryDataTest(
     dateFrom: string,
     dateTo: string,
-    usage: boolean,
     unitWeight: boolean,
     weight: boolean,
     departure: boolean,
@@ -740,7 +699,6 @@ export class Cat1andcat4Service {
             sortField,
             sortOrder,
             factoryName,
-            usage,
             unitWeight,
             weight,
             departure,
@@ -768,14 +726,20 @@ export class Cat1andcat4Service {
       });
 
       const total = allData.length;
-      const data = allData
-        .slice(offset, offset + limit)
-        .map((row, index) => ({ ...row, No: offset + index + 1 }));
+      const pageRows: any[] = await applyStyleAutoFillToRows(
+        allData.slice(offset, offset + limit),
+        this.EIP,
+      );
+      const data = pageRows.map((row: object, index) => ({
+        ...row,
+        No: offset + index + 1,
+      }));
       const hasMore = offset + data.length < total;
       return { data, page, limit, total, hasMore };
     } catch (error) {
-      // The error is only logged: as before, the caller gets `undefined` (an empty response).
       console.error('getAllFactoryDataTest failed:', error);
+      // The page shows the error instead of waiting for rows that never come.
+      throw error;
     }
   }
 

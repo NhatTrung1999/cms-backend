@@ -21,24 +21,27 @@ import {
 import { getADataExcelFactoryCat9AndCat12 } from 'src/helper/cat9andcat12.helper';
 import { getDayAfter } from 'src/helper/date.helper';
 import {
+  buildCat9AndCat12ExportQuery,
   buildCat9AndCat12Filter,
   EXPORT_DATE_COLUMN,
 } from 'src/helper/cat9andcat12.queries';
 import { getADataExcelFactoryCat1AndCat4 } from 'src/helper/cat1andcat4.helper';
-import { buildQuery, getADataExcelFactoryCat7 } from 'src/helper/cat7.helper';
 import {
-  buildQueryCustomExport,
+  getADataExcelFactoryCat7,
+  getCat7ExportRows,
+} from 'src/helper/cat7.helper';
+import {
   getADataCustomExport,
+  getCustomExportRows,
+  writeCustomExportSheet,
 } from 'src/helper/cat7.customexport';
 
 import { buildQuery as buildQueryCat1AndCat4 } from 'src/helper/cat1andcat4.helper';
-import {
-  autoFitColumnsAndAddBorders,
-  fillSheet,
-} from 'src/helper/excel.helper';
-import { addPortsToRows } from 'src/helper/shipment.helper';
+import { fillSheet } from 'src/helper/excel.helper';
+import { addPortsToRows, ShipmentRow } from 'src/helper/shipment.helper';
 import { buildCat6Filter } from 'src/helper/cat6.queries';
 import { applyTaxFreeZoneToRows } from 'src/helper/cat1andcat4.taxfree';
+import { applyStyleAutoFillToRows } from 'src/helper/cat1andcat4.style';
 import {
   buildCat6LegsFromPlaces,
   extractCat6PlacesAndTransports,
@@ -46,7 +49,6 @@ import {
 } from 'src/helper/cat6.helper';
 import {
   buildAllFactoryCat5Query,
-  buildAllFactoryCat9AndCat12Query,
   buildCat6TripQuery,
 } from './filemanagement.queries';
 import {
@@ -208,7 +210,6 @@ export class FilemanagementService {
     ry: string,
     userID: string,
     fields?: string[],
-    usage?: boolean,
     unitWeight?: boolean,
     weight?: boolean,
     departure?: boolean,
@@ -238,7 +239,6 @@ export class FilemanagementService {
       factory,
       ry,
       fields,
-      usage,
       unitWeight,
       weight,
       departure,
@@ -279,7 +279,6 @@ export class FilemanagementService {
     factory: string,
     ry: string,
     fields?: string[],
-    usage?: boolean,
     unitWeight?: boolean,
     weight?: boolean,
     departure?: boolean,
@@ -298,7 +297,6 @@ export class FilemanagementService {
               dateFrom,
               dateTo,
               factory,
-              usage,
               unitWeight,
               weight,
               departure,
@@ -445,7 +443,6 @@ export class FilemanagementService {
         sheet,
         dateFrom,
         dateTo,
-        factory,
         ry,
       );
     }
@@ -465,9 +462,7 @@ export class FilemanagementService {
     sheet: ExcelJS.Worksheet,
     dateFrom: string,
     dateTo: string,
-    factory: string,
-    ry,
-    dbEIP?: Sequelize,
+    ry: string,
   ) {
     const { where, where1, replacements } = buildCat9AndCat12Filter(
       dateFrom,
@@ -475,25 +470,24 @@ export class FilemanagementService {
       ry,
       EXPORT_DATE_COLUMN,
     );
+    // The same query as the export of one factory.
+    const query = buildCat9AndCat12ExportQuery(where, where1);
     const dataResults = await Promise.all(
-      this.erpConnections.map(({ conn, factoryName }) => {
-        const query = buildAllFactoryCat9AndCat12Query(
-          factoryName,
-          where,
-          where1,
-        );
-        return conn.query(query, {
+      this.erpConnections.map(async ({ conn, factoryName }) => {
+        const rows = await conn.query<ShipmentRow>(query, {
           type: QueryTypes.SELECT,
           replacements,
         });
+        // The port rules follow the factory of each row.
+        return rows.map((row) => ({ ...row, Factory_Name: factoryName }));
       }),
     );
 
-    const allData = dataResults.flat();
+    const allData = dataResults
+      .flat()
+      .map((item, index) => ({ ...item, No: index + 1 }));
 
-    let data: any = allData.map((item, index) => ({ ...item, No: index + 1 }));
-
-    data = await addPortsToRows(data, dbEIP);
+    const data = await addPortsToRows(allData, this.EIP);
 
     fillSheet(sheet, CAT9_AND_CAT12_COLUMNS, data);
   }
@@ -541,7 +535,6 @@ export class FilemanagementService {
     dateFrom: string,
     dateTo: string,
     factory: string,
-    usage?: boolean,
     unitWeight?: boolean,
     weight?: boolean,
     departure?: boolean,
@@ -552,7 +545,6 @@ export class FilemanagementService {
         sheet,
         dateFrom,
         dateTo,
-        usage,
         unitWeight,
         weight,
         departure,
@@ -565,7 +557,6 @@ export class FilemanagementService {
       dateFrom,
       dateTo,
       factory,
-      usage,
       unitWeight,
       weight,
       departure,
@@ -577,7 +568,6 @@ export class FilemanagementService {
     sheet: ExcelJS.Worksheet,
     dateFrom: string,
     dateTo: string,
-    usage?: boolean,
     unitWeight?: boolean,
     weight?: boolean,
     departure?: boolean,
@@ -585,8 +575,6 @@ export class FilemanagementService {
     const replacements = {
       startDate: dateFrom,
       endDate: getDayAfter(dateTo),
-      offset: 1,
-      limit: 20,
     };
     const dataResults = await Promise.all(
       this.cat1And4Connections.map(async ({ factoryName, conn }) => {
@@ -594,11 +582,11 @@ export class FilemanagementService {
           'No',
           'asc',
           factoryName,
-          usage,
           unitWeight,
           weight,
           departure,
           this.EIP,
+          true,
         );
         let rows: any[] = await conn.query(query, {
           type: QueryTypes.SELECT,
@@ -610,7 +598,15 @@ export class FilemanagementService {
         return rows;
       }),
     );
-    const data = dataResults.flat();
+    const rows: any[] = await applyStyleAutoFillToRows(
+      dataResults.flat(),
+      this.EIP,
+    );
+    // One running number over all factories (each query numbers its own rows from 1).
+    const data = rows.map((item: object, index) => ({
+      ...item,
+      No: index + 1,
+    }));
     fillSheet(sheet, CAT1_AND_CAT4_COLUMNS, data);
   }
 
@@ -633,13 +629,10 @@ export class FilemanagementService {
     dateFrom: string,
     dateTo: string,
   ) {
-    const replacements = dateFrom && dateTo ? [dateFrom, dateTo] : [];
-
     const dataResults = await Promise.all(
-      this.hrisConnections.map(({ factoryName, conn }) => {
-        const { query } = buildQuery(factoryName, dateFrom, dateTo);
-        return conn.query(query, { type: QueryTypes.SELECT, replacements });
-      }),
+      this.hrisConnections.map(({ factoryName, conn }) =>
+        getCat7ExportRows(conn, dateFrom, dateTo, factoryName),
+      ),
     );
 
     const data = dataResults.flat();
@@ -666,36 +659,17 @@ export class FilemanagementService {
     dateTo: string,
     fields?: string[],
   ) {
-    const replacements = dateFrom && dateTo ? [dateFrom, dateTo] : [];
     const dataResults = await Promise.all(
-      this.hrisConnections.map(({ factoryName, conn }) => {
-        const { query } = buildQueryCustomExport(dateFrom, dateTo, factoryName);
-        return conn.query(query, { type: QueryTypes.SELECT, replacements });
-      }),
+      this.hrisConnections.map(({ factoryName, conn }) =>
+        getCustomExportRows(conn, dateFrom, dateTo, factoryName),
+      ),
     );
 
-    const allData = dataResults.flat();
+    // One running number over all factories (each query numbers its own rows from 1).
+    const data = dataResults
+      .flat()
+      .map((item, index) => ({ ...item, No: index + 1 }));
 
-    const data = allData.map((item, index) => ({ ...item, No: index + 1 }));
-
-    if (!data || data.length === 0) return;
-
-    const allKeys = Object.keys(data[0]);
-    const selectedFields = fields && fields.length > 0 ? fields : allKeys;
-
-    sheet.columns = selectedFields.map((key) => ({
-      header: key.replace(/_/g, ' '),
-      key,
-    }));
-
-    data.forEach((item) => {
-      const rowData: Record<string, any> = {};
-      selectedFields.forEach((key) => {
-        rowData[key] = item[key] ?? '';
-      });
-      sheet.addRow(rowData);
-    });
-
-    autoFitColumnsAndAddBorders(sheet);
+    writeCustomExportSheet(sheet, data, fields);
   }
 }

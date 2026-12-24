@@ -62,8 +62,8 @@ export class Cat9andcat12Controller {
 
     const data = await this.cat9andcat12Service.importExcelPortCode(
       file,
-      factory,
       userid,
+      factory,
     );
     return data;
   }

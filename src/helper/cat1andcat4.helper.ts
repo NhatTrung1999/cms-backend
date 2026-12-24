@@ -3,15 +3,17 @@ import { QueryTypes } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { autoFitColumnsAndAddBorders } from './excel.helper';
 import { getDayAfter } from './date.helper';
-import { applyTaxFreeZoneToRows } from './cat1andcat4.taxfree';
-import { memoizeByKey } from './lookup.helper';
+import {
+  applyTaxFreeZoneToRows,
+  getTaxFreeSupplierIDs,
+} from './cat1andcat4.taxfree';
+import { applyStyleAutoFillToRows } from './cat1andcat4.style';
 import {
   buildCat1AndCat4Base,
   getSupplierExclusion,
 } from './cat1andcat4.queries';
 
 const factoryAddressCache = new Map<string, string>();
-const styleAutoFillCache = new Map<string, string | null>();
 
 const getFactoryAddress = async (factory: string, db?: Sequelize) => {
   const normalizedFactory = String(factory ?? '')
@@ -42,40 +44,10 @@ const getFactoryAddress = async (factory: string, db?: Sequelize) => {
   return address;
 };
 
-const getStyleAutoFillByPrefix = async (prefix: string, db?: Sequelize) => {
-  const normalizedPrefix = String(prefix ?? '')
-    .trim()
-    .toUpperCase();
-  if (!normalizedPrefix) {
-    return null;
-  }
-
-  const cachedStyle = styleAutoFillCache.get(normalizedPrefix);
-  if (styleAutoFillCache.has(normalizedPrefix)) {
-    return cachedStyle ?? null;
-  }
-
-  const rows =
-    (await db?.query(
-      `SELECT TOP 1 Style
-       FROM CMW_StyleAutoFill
-       WHERE PrefixOfMatCode = :prefix`,
-      {
-        replacements: { prefix: normalizedPrefix },
-        type: QueryTypes.SELECT,
-      },
-    )) || [];
-
-  const style = rows.length > 0 ? String(rows[0]['Style'] ?? '') : null;
-  styleAutoFillCache.set(normalizedPrefix, style);
-  return style;
-};
-
 export const buildQuery = async (
   sortField: string = 'No',
   sortOrder: string = 'asc',
   factory: string,
-  usage: boolean = false,
   unitWeight: boolean = false,
   weight: boolean = false,
   departure: boolean = false,
@@ -90,10 +62,6 @@ export const buildQuery = async (
       FETCH NEXT :limit ROWS ONLY;`;
 
   let where = `WHERE 1=1`;
-  if (usage) {
-    where += ` AND ISNULL(QtyUsage, 0) = 0`;
-  }
-
   if (unitWeight) {
     where += ` AND ISNULL(UnitWeight, 0) = 0`;
   }
@@ -104,6 +72,15 @@ export const buildQuery = async (
 
   if (departure) {
     where += ` AND ISNULL(Departure, '') = ''`;
+
+    // Their Departure is filled in after the query, so they must not count as missing it.
+    const taxFreeSuppliers = await getTaxFreeSupplierIDs(factory, db);
+    if (taxFreeSuppliers.length > 0) {
+      const list = taxFreeSuppliers
+        .map((id) => `'${id.replace(/'/g, "''")}'`)
+        .join(', ');
+      where += ` AND ISNULL(SupplierCode, '') NOT IN (${list})`;
+    }
   }
 
   const notIn = getSupplierExclusion(factory);
@@ -122,7 +99,6 @@ export const getADataExcelFactoryCat1AndCat4 = async (
   dateFrom: string,
   dateTo: string,
   factory: string,
-  usage?: boolean,
   unitWeight?: boolean,
   weight?: boolean,
   departure?: boolean,
@@ -132,7 +108,6 @@ export const getADataExcelFactoryCat1AndCat4 = async (
     'No',
     'asc',
     factory,
-    usage,
     unitWeight,
     weight,
     departure,
@@ -151,23 +126,7 @@ export const getADataExcelFactoryCat1AndCat4 = async (
 
   data = await applyTaxFreeZoneToRows(data, factory, dbEIP);
 
-  const styleOfPrefix = memoizeByKey((prefix) =>
-    getStyleAutoFillByPrefix(prefix, dbEIP),
-  );
-  data = await Promise.all(
-    data.map(async (item: any) => {
-      const prefix = String(item?.MatID ?? '')
-        .trim()
-        .charAt(0);
-      const styleAutoFill = await styleOfPrefix(prefix);
-      return {
-        ...item,
-        Style:
-          (item.Style === '' ? styleAutoFill : item?.Style) ||
-          (item?.Style ?? styleAutoFill ?? 'N/A'),
-      };
-    }),
-  );
+  data = await applyStyleAutoFillToRows(data, dbEIP);
 
   sheet.columns = [
     { header: 'No.', key: 'No' },
@@ -177,7 +136,6 @@ export const getADataExcelFactoryCat1AndCat4 = async (
     { header: 'Purchase Order', key: 'PurNo' },
     { header: 'Received No.', key: 'ReceivedNo' },
     { header: 'Material No.', key: 'MatID' },
-    { header: 'Qty.(Usage)', key: 'QtyUsage' },
     { header: 'Qty.(receive)', key: 'QtyReceive' },
     { header: 'Unit weight', key: 'UnitWeight' },
     { header: 'Weight (Unit：KG)', key: 'WeightUnitkg' },

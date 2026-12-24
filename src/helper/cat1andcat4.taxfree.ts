@@ -8,6 +8,25 @@ interface TaxFreeZoneRow {
   Departure?: string;
 }
 
+/** Suppliers of `factory` that have a tax-free zone address, so their rows never lack a Departure. */
+export const getTaxFreeSupplierIDs = async (
+  factory: string,
+  dbEIP: Sequelize | undefined,
+): Promise<string[]> => {
+  const rows =
+    (await dbEIP?.query<{ SupplierID: string }>(
+      `SELECT DISTINCT SupplierID
+        FROM CMW_TAX_FREE_ZONE_ADDRESS
+        WHERE Factory = ? AND ISNULL(TaxFreeZoneAddress, '') <> ''`,
+      {
+        replacements: [factory],
+        type: QueryTypes.SELECT,
+      },
+    )) ?? [];
+
+  return rows.map((row) => String(row.SupplierID ?? '').trim()).filter(Boolean);
+};
+
 /**
  * Cat1&4 rows whose supplier has a tax-free zone address (CMW_TAX_FREE_ZONE_ADDRESS, of `factory`) are sent
  * by Land from that address. The address is looked up once per distinct supplier code, not once per row.

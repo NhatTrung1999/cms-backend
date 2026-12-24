@@ -117,14 +117,13 @@ export const buildQueryCustomExport = (
   return { query, countQuery };
 };
 
-export const getADataCustomExport = async (
-  sheet: ExcelJS.Worksheet,
+/** Every custom export row of one factory. */
+export const getCustomExportRows = (
   db: Sequelize,
   dateFrom: string,
   dateTo: string,
   factory: string,
-  fields?: string[],
-) => {
+): Promise<object[]> => {
   const { dateToExclusive, hasDate } = buildReplacements(dateFrom, dateTo);
   const { query } = buildQueryCustomExport(dateFrom, dateToExclusive, factory);
 
@@ -132,11 +131,18 @@ export const getADataCustomExport = async (
     ? [dateFrom, dateToExclusive, 0, 999999]
     : [0, 999999];
 
-  const data = await db.query(query, {
+  return db.query(query, {
     replacements,
     type: QueryTypes.SELECT,
   });
+};
 
+/** Writes the rows with the chosen columns (`fields`), or with every column when none is chosen. */
+export const writeCustomExportSheet = (
+  sheet: ExcelJS.Worksheet,
+  data: object[],
+  fields?: string[],
+) => {
   if (!data?.length) return;
 
   const selectedFields = fields?.length ? fields : Object.keys(data[0]);
@@ -208,4 +214,16 @@ export const getADataCustomExport = async (
     });
     column.width = Math.min(maxLength * 1.2, 50);
   });
+};
+
+export const getADataCustomExport = async (
+  sheet: ExcelJS.Worksheet,
+  db: Sequelize,
+  dateFrom: string,
+  dateTo: string,
+  factory: string,
+  fields?: string[],
+) => {
+  const data = await getCustomExportRows(db, dateFrom, dateTo, factory);
+  writeCustomExportSheet(sheet, data, fields);
 };

@@ -39,7 +39,6 @@ export const CAT1_AND_CAT4_COLUMNS: Partial<Column>[] = [
   { header: 'Purchase Order', key: 'PurNo' },
   { header: 'Received No.', key: 'ReceivedNo' },
   { header: 'Material No.', key: 'MatID' },
-  { header: 'Qty.(Usage)', key: 'QtyUsage' },
   { header: 'Qty.(receive)', key: 'QtyReceive' },
   { header: 'Unit weight', key: 'UnitWeight' },
   { header: 'Weight (Unit：KG)', key: 'WeightUnitkg' },
