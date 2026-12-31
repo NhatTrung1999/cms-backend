@@ -22,6 +22,7 @@ import { LogcatModule } from './api/logcat/logcat.module';
 import { CmsModule } from './api/cms/cms.module';
 import { PreviewpayloadModule } from './api/previewpayload/previewpayload.module';
 import { DefaultaddressModule } from './api/defaultaddress/defaultaddress.module';
+import { InvoiceModule } from './api/invoice/invoice.module';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { DefaultaddressModule } from './api/defaultaddress/defaultaddress.module
     Cat1andcat4Module,
     PreviewpayloadModule,
     DefaultaddressModule,
+    InvoiceModule,
   ],
   controllers: [AppController],
   providers: [

@@ -1,0 +1,1 @@
+import{j as r}from"./index-BLvZG_S0.js";const x={emerald:"bg-emerald-300/15 text-emerald-200",amber:"bg-[#ffd58a]/15 text-[#ffdd9f]",red:"bg-red-400/15 text-red-300",gray:"bg-white/10 text-white/80"},d=({tone:e,children:t})=>r.jsx("span",{className:`inline-flex h-[26px] items-center gap-1.5 rounded-full px-[11px] text-[13px] font-semibold ${x[e]}`,children:t});export{d as C};
